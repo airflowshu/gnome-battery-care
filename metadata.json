@@ -1,0 +1,12 @@
+{
+  "uuid": "battery-conservation@local",
+  "name": "电池养护模式 (Lenovo Conservation)",
+  "description": "联想笔记本电池养护模式一键开关（限充 ~60% / 完整充电 100%），在顶部栏与快捷设置面板同步显示实时电池与 APU 功耗。",
+  "shell-version": [
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "version": 1
+}
