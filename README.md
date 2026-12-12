@@ -1,42 +1,39 @@
-# GNOME 联想笔记本电池养护与功耗监控扩展
+# GNOME Battery Care
 
-适用于 **GNOME Shell 48 / 49 / 50 / 51** 的轻量化原生扩展，专为支持 `ideapad_acpi` 养护模式（Conservation Mode）的联想笔记本（如小新 Pro / IdeaPad 系列）打造。
+适用于 **Ubuntu 26.04+ / GNOME Shell 48–51** 的通用笔记本电池养护、实时功耗监控与低电量防断电告警扩展。
 
-在顶部栏与快捷设置面板中提供**电池养护一键开关**、**实时电池与 AMD APU 功耗遥测**以及**两级低电量紧急告警**，免去配置 `sudo` / `polkit` 脚本的麻烦。
+基于 Linux 内核 `power_supply` 与 **UPower 1.90.5+ 原生充电阈值接口**（`EnableChargeThreshold`），开箱兼容 ThinkPad、联想小新/IdeaPad、华硕、戴尔、华为、LG Gram、Framework 等主流品牌笔记本，**无需额外 `sudo` / `polkit` 提权脚本**。
 
 ---
 
 ## 核心特性
 
-- **一键切换电池养护模式（限充 ~60% / 完整充电 100%）**
-  - 通过系统原生 UPower D-Bus 接口（`EnableChargeThreshold`）直接控制，无需额外 root 提权脚本；
-  - 内置状态不一致自动重同步机制（即使外部改过 `conservation_mode`，也能正确切换）；
-  - 同时集成到**顶部栏下拉菜单**与 **GNOME 快捷设置（Quick Settings）磁贴**。
-- **顶部栏简洁状态展示**
+- **全品牌通用电池限充开关（UPower 原生支持）**
+  - 自动发现系统主电池与电源适配器（自动过滤蓝牙鼠标、键盘等 `scope=Device` 外设电池，无需手动修改 `BAT0`/`BAT1`、`ADP0`/`AC`/`ACAD`）；
+  - 优先通过 UPower 标准属性读写限充状态与限充百分比（动态显示如 `限充 80%`、`限充 ~60%` 或 `限充保护`），同时保留联想 `ideapad_acpi` `conservation_mode` 兜底与缓存自动重同步；
+  - 同步集成至**顶部栏下拉菜单**与 **GNOME 快捷设置（Quick Settings）磁贴**；
+  - 若设备硬件不支持充电阈值，自动隐藏限充开关，仍完整保留功耗监控与低电量告警功能。
+- **顶部栏极简功耗指示**
   - 挂载在顶部栏左侧（紧邻工作区圆点），保持中间日期时间严格居中、不挤占右侧系统托盘空间；
-  - 开启养护模式时盾牌图标呈绿色高亮（`#2ec27e`），文字仅显示关键状态（充电 `+xx.xW`、放电 `-xx.xW`、插电旁路 `直供` / `满电 直供`）。
+  - 开启限充保护时盾牌图标呈绿色高亮（`#2ec27e`），文字仅显示关键状态（充电 `+xx.xW`、放电 `-xx.xW`、插电旁路 `直供` / `满电 直供`）。
 - **下拉面板实时遥测**
-  - 供电状态（充电 / 放电 / 外接电源直供绕过电池）
-  - 实时电池功率与电流（`W` / `A`）
-  - 电池总电压与估算单芯电压（默认按 3 芯计算）
-  - AMD APU 实时功耗（读取 `hwmon` 中 `amdgpu` 的 `power1_input` PPT）
-  - 当前电量百分比与实时能量（`Wh`）
-  - 电池健康度与充放电循环次数
-  - **智能轮询**：日常 10 秒低耗刷新 + 监听 UPower 属性变化；展开下拉菜单时自动切为 2 秒高频刷新。
-- **两级低电量紧急告警（防老旧电池突然断电）**
-  - 未插电且电量 **≤ 10%** 时，触发 `CRITICAL` 级系统通知（展示放电功率、预计剩余分钟数、实时电压，并播放 `battery-low` 提示音），同时顶部栏图标与文字变为珊瑚红（`#ff7b63`）；
+  - **供电状态**：充电中 / 放电中 / 外接电源直供（限充保护或已充满绕过电池）；
+  - **电池功率与电流**：自动兼容 `power_now` 与 `current_now × voltage_now` 双路径及 UPower `EnergyRate` 兜底；
+  - **电池电压与单芯估算**：按电池设计电压自动推算串联电芯数（2S / 3S / 4S / 6S 等）；
+  - **电量容量与电池健康**：自动兼容 `energy_*`（µWh）与 `charge_*`（µAh）两类驱动，展示实时 `Wh`、健康度百分比与循环次数；
+  - **AMD APU 功耗（PPT）**：在 AMD 平台自动读取 `hwmon/amdgpu/power1_input`，非 AMD 平台自动隐藏该行；
+  - **智能轮询**：日常 10 秒低耗刷新 + 监听 UPower 属性变更；展开菜单自动切为 2 秒高频刷新。
+- **两级低电量紧急告警（防老旧电池骤然断电）**
+  - 未插电且电量 **≤ 10%** 时，弹出 `CRITICAL` 级系统通知（展示放电功率、预计剩余分钟数、实时电压，并播放 `battery-low` 提示音），顶部栏图标与文字同步切换为珊瑚红（`#ff7b63`）；
   - 电量跌至 **≤ 5%** 时触发二次加急提醒；
-  - 通知穿透勿扰模式、自动展开且常驻横幅；带 12% 迟滞防抖避免重复刷屏；**接入电源后自动消警并恢复样式**。
+  - 通知穿透勿扰模式、自动展开且常驻横幅；内置 12% 迟滞防抖避免重复刷屏；**接入电源后自动消警并恢复正常样式**。
 
 ---
 
 ## 环境要求
 
-- **桌面环境**：GNOME Shell 48 / 49 / 50 / 51（已在 Ubuntu + GNOME Shell 50.1 Wayland、联想小新 Pro 13 2020 锐龙版 `13ARE` 实测）
-- **内核与驱动**：
-  - 联想 `ideapad_acpi` 驱动（提供 `/sys/bus/platform/drivers/ideapad_acpi/VPC2004:00/conservation_mode` 或 `BAT0/charge_types`）
-  - UPower 支持 `EnableChargeThreshold`（较新版本 UPower 原生支持）
-- **可选**：AMD 核显驱动 `amdgpu`（用于读取 APU PPT 功耗；非 AMD 机型会自动显示「不可用」，不影响其余功能）
+- **桌面环境**：GNOME Shell 48 / 49 / 50 / 51（已在 Ubuntu 26.04 LTS + GNOME Shell 50.1 Wayland 实测）
+- **电池限充功能**：需要 UPower ≥ 1.90.5（Ubuntu 25.10 / 26.04 自带）以及内核支持对应机型的充电阈值驱动（如 `ideapad_acpi`、`thinkpad_acpi`、`asus-nb-wmi`、`dell-laptop`、`huawei-wmi` 等）；若硬件不支持限充，扩展仍可作为通用电池功耗监控与低电告警工具使用。
 
 ---
 
@@ -45,8 +42,8 @@
 ### 一键安装 / 更新
 
 ```bash
-git clone https://github.com/airflowshu/gnome-lenovo-battery-conservation.git
-cd gnome-lenovo-battery-conservation
+git clone https://github.com/airflowshu/gnome-battery-care.git
+cd gnome-battery-care
 chmod +x install.sh
 ./install.sh
 ```
@@ -63,16 +60,14 @@ chmod +x install.sh
 
 ## 自定义调整
 
-如需适配其他机型或个人偏好，可直接修改 `extension.js` 中的顶部常量：
+如需微调告警阈值或顶栏位置，可直接编辑 `extension.js`：
 
-| 常量 / 位置 | 默认值 | 说明 |
+| 配置位置 | 默认值 | 说明 |
 | --- | --- | --- |
-| `BAT_DIR` / `AC_ONLINE_PATH` | `BAT0` / `ADP0` | 不同机型若为 `BAT1` / `AC` / `ACAD`，可按 `/sys/class/power_supply/` 实际名称修改 |
 | `LOW_BATTERY_WARN_PCT` | `10` | 一级低电告警阈值（%） |
 | `LOW_BATTERY_CRITICAL_PCT` | `5` | 二级紧急告警阈值（%） |
 | `LOW_BATTERY_RESET_PCT` | `12` | 未插电时的告警状态重置迟滞阈值（%） |
 | `Main.panel.addToStatusArea(..., 1, 'left')` | `'left'` | 顶部栏挂载区域，可改为 `'left'` / `'center'` / `'right'` |
-| `const perCell = data.voltageV / 3` | `3` | 单芯电压估算节数（4 芯电池可改为 `/ 4`） |
 
 ---
 

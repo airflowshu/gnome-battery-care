@@ -1,12 +1,12 @@
 {
   "uuid": "battery-conservation@local",
-  "name": "电池养护模式 (Lenovo Conservation)",
-  "description": "联想笔记本电池养护模式一键开关（限充 ~60% / 完整充电 100%），在顶部栏与快捷设置面板同步显示实时电池与 APU 功耗。",
+  "name": "电池养护与功耗监控 (Battery Care)",
+  "description": "适用于 Ubuntu / GNOME 的通用笔记本电池限充养护开关（基于 UPower 充电阈值）、实时电池与功耗遥测，以及两级低电量紧急告警。",
   "shell-version": [
     "48",
     "49",
     "50",
     "51"
   ],
-  "version": 1
+  "version": 2
 }
