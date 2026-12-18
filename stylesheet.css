@@ -1,27 +1,28 @@
-.bc-panel-box {
-    spacing: 4px;
-}
-
-#panel .panel-button .bc-panel-box .system-status-icon {
-    padding: 0;
-    margin: 0;
-}
-
-.bc-panel-icon-active {
+.bc-pill-icon-active {
     color: #2ec27e;
 }
 
-.bc-panel-low-battery {
+.bc-pill-low-battery {
     color: #ff7b63;
 }
 
-.bc-panel-label {
-    font-size: 0.92em;
+.bc-pill-label {
     font-feature-settings: "tnum";
 }
 
+.quick-toggle-menu .header .icon.bc-header-icon-active {
+    background-color: rgba(46, 194, 126, 0.25);
+    color: #2ec27e;
+}
+
+.quick-toggle-menu .header .icon.bc-header-icon-low {
+    background-color: rgba(255, 123, 99, 0.25);
+    color: #ff7b63;
+}
+
 .bc-info-item {
-    min-width: 260px;
+    padding-top: 5px;
+    padding-bottom: 5px;
 }
 
 .bc-info-key {

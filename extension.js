@@ -1,15 +1,17 @@
+import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import GObject from 'gi://GObject';
+import Shell from 'gi://Shell';
 import St from 'gi://St';
 
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
+import {PopupAnimation} from 'resource:///org/gnome/shell/ui/boxpointer.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
-import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
-import {QuickToggle, SystemIndicator} from 'resource:///org/gnome/shell/ui/quickSettings.js';
+import {QuickToggle} from 'resource:///org/gnome/shell/ui/quickSettings.js';
 
 const POWER_SUPPLY_ROOT = '/sys/class/power_supply';
 const IDEAPAD_DRIVER_ROOT = '/sys/bus/platform/drivers/ideapad_acpi';
@@ -23,6 +25,9 @@ const FAST_POLL_SECONDS = 2;
 const LOW_BATTERY_WARN_PCT = 10;
 const LOW_BATTERY_CRITICAL_PCT = 5;
 const LOW_BATTERY_RESET_PCT = 12;
+
+const ATTACH_RETRY_MS = 100;
+const ATTACH_MAX_RETRIES = 50;
 
 const textDecoder = new TextDecoder('utf-8');
 
@@ -143,6 +148,25 @@ function formatLimitLabel(data) {
     if (data.isIdeaPadFixed)
         return '限充 ~60%';
     return '限充保护';
+}
+
+function formatPillTitle(data) {
+    if (!data.hasBattery)
+        return '无电池';
+
+    const pctText = data.capacity !== null ? `${data.capacity}%` : '--%';
+    const p = data.powerW;
+
+    if (data.status === 'Charging' && p !== null && p >= 0.1)
+        return `${pctText} · +${p.toFixed(1)}W`;
+
+    if (data.status === 'Discharging' && p !== null && p >= 0.1)
+        return `${pctText} · -${p.toFixed(1)}W`;
+
+    if (data.acOnline && (p === null || p < 0.1))
+        return `${pctText} · 直供`;
+
+    return pctText;
 }
 
 class ConservationController {
@@ -669,67 +693,54 @@ class ConservationController {
     }
 }
 
-const BatteryConservationToggle = GObject.registerClass(
-class BatteryConservationToggle extends QuickToggle {
-    _init(controller) {
+const BatteryCareHeaderButton = GObject.registerClass(
+class BatteryCareHeaderButton extends QuickToggle {
+    _init(controller, origPowerToggle) {
         super._init({
-            title: '电池养护',
-            subtitle: '限充保护',
-            iconName: 'security-high-symbolic',
+            accessible_role: Atk.Role.PUSH_BUTTON,
+            hasMenu: true,
         });
+
+        this.add_style_class_name('power-item');
+        this._title.add_style_class_name('bc-pill-label');
 
         this._controller = controller;
-        this._onUpdate = data => this._sync(data);
-
-        this.connect('clicked', () => {
-            this._controller.setConservation(!this.checked);
-        });
-
-        this._controller.addListener(this._onUpdate);
-        this.connect('destroy', () => {
-            this._controller.removeListener(this._onUpdate);
-        });
-    }
-
-    _sync(data) {
-        this.visible = Boolean(data.thresholdSupported);
-        const checked = Boolean(data.conservation);
-        const subtitle = checked ? formatLimitLabel(data) : '充至 100%';
-        this.set({checked, subtitle});
-    }
-});
-
-const BatteryConservationIndicator = GObject.registerClass(
-class BatteryConservationIndicator extends SystemIndicator {
-    _init(controller) {
-        super._init();
-        this.quickSettingsItems.push(new BatteryConservationToggle(controller));
-    }
-});
-
-const BatteryConservationPanelButton = GObject.registerClass(
-class BatteryConservationPanelButton extends PanelMenu.Button {
-    _init(controller) {
-        super._init(0.0, '电池养护与功耗状态');
-
-        this._controller = controller;
+        this._origPowerToggle = origPowerToggle;
         this._updatingUi = false;
 
-        const box = new St.BoxLayout({style_class: 'bc-panel-box'});
-        this._icon = new St.Icon({
-            icon_name: 'security-high-symbolic',
-            style_class: 'system-status-icon',
+        this._buildMenu();
+
+        this.connect('clicked', () => this.menu.open());
+        this.connect('popup-menu', () => this.menu.open());
+
+        this._origPowerToggle.connectObject(
+            'notify::visible', () => this._syncNativeIcon(),
+            'notify::gicon', () => this._syncNativeIcon(),
+            'notify::fallback-icon-name', () => this._syncNativeIcon(),
+            this
+        );
+        Main.sessionMode.connectObject('updated', () => this._syncSessionMode(), this);
+
+        this._onUpdate = data => this._sync(data);
+        this._controller.addListener(this._onUpdate);
+
+        this.connect('destroy', () => {
+            this._controller.removeListener(this._onUpdate);
+            this._origPowerToggle.disconnectObject(this);
+            Main.sessionMode.disconnectObject(this);
         });
-        this._label = new St.Label({
-            text: '',
-            y_align: Clutter.ActorAlign.CENTER,
-            style_class: 'bc-panel-label',
-        });
-        box.add_child(this._icon);
-        box.add_child(this._label);
-        this.add_child(box);
+
+        this._syncNativeIcon();
+        this._syncSessionMode();
+    }
+
+    _buildMenu() {
+        this.menu.setHeader('security-high-symbolic', '电池养护与功耗', '');
 
         this._switchItem = new PopupMenu.PopupSwitchMenuItem('电池养护模式 (限充保护)', false);
+        // Keep the telemetry card open when toggling conservation so the user can watch
+        // power drop to bypass/0W in real time.
+        this._switchItem.activate = () => this._switchItem.toggle();
         this._switchItem.connect('toggled', (_item, state) => {
             if (!this._updatingUi)
                 this._controller.setConservation(state);
@@ -751,22 +762,19 @@ class BatteryConservationPanelButton extends PanelMenu.Button {
         this.menu.addMenuItem(new PopupMenu.PopupSeparatorMenuItem());
 
         const refreshItem = new PopupMenu.PopupMenuItem('立即刷新');
-        refreshItem.connect('activate', () => this._controller.refresh());
+        refreshItem.activate = () => this._controller.refresh();
         this.menu.addMenuItem(refreshItem);
 
-        this.menu.connect('open-state-changed', (_menu, isOpen) => {
-            this._controller.setFastPolling(isOpen);
-            if (isOpen)
-                this._controller.refresh();
+        this._powerSettingsApp = Shell.AppSystem.get_default().lookup_app('gnome-power-panel.desktop');
+        this._powerSettingsItem = new PopupMenu.PopupMenuItem('电源设置…');
+        this._powerSettingsItem.connect('activate', () => {
+            if (!this._powerSettingsApp)
+                return;
+            Main.overview.hide();
+            Main.panel.closeQuickSettings();
+            this._powerSettingsApp.activate();
         });
-
-        this._onUpdate = data => this._sync(data);
-        this._controller.addListener(this._onUpdate);
-
-        this.connect('destroy', () => {
-            this._controller.setFastPolling(false);
-            this._controller.removeListener(this._onUpdate);
-        });
+        this.menu.addMenuItem(this._powerSettingsItem);
     }
 
     _addInfoRow(title) {
@@ -793,22 +801,18 @@ class BatteryConservationPanelButton extends PanelMenu.Button {
         return {item, value: valLabel};
     }
 
-    _formatTopLabel(data) {
-        if (!data.hasBattery)
-            return '无电池';
+    _syncNativeIcon() {
+        this.visible = this._origPowerToggle.visible;
+        this.gicon = this._origPowerToggle.gicon ??
+            new Gio.ThemedIcon({name: 'battery-good-symbolic'});
 
-        const p = data.powerW;
+        if (this._origPowerToggle.fallback_icon_name)
+            this._icon.fallback_icon_name = this._origPowerToggle.fallback_icon_name;
+    }
 
-        if (data.status === 'Charging' && p !== null && p >= 0.1)
-            return `+${p.toFixed(1)}W`;
-
-        if (data.status === 'Discharging' && p !== null && p >= 0.1)
-            return `-${p.toFixed(1)}W`;
-
-        if (data.acOnline && (p === null || p < 0.1))
-            return data.conservation ? '直供' : '满电 直供';
-
-        return data.conservation ? '' : '正常';
+    _syncSessionMode() {
+        this._powerSettingsItem.visible =
+            Boolean(this._powerSettingsApp) && Main.sessionMode.allowSettings;
     }
 
     _formatSupplyStatus(data) {
@@ -836,21 +840,36 @@ class BatteryConservationPanelButton extends PanelMenu.Button {
             data.capacity <= LOW_BATTERY_WARN_PCT;
 
         if (isLowBattery) {
-            this._icon.remove_style_class_name('bc-panel-icon-active');
-            this._icon.add_style_class_name('bc-panel-low-battery');
-            this._label.add_style_class_name('bc-panel-low-battery');
+            this._icon.remove_style_class_name('bc-pill-icon-active');
+            this._icon.add_style_class_name('bc-pill-low-battery');
+            this._title.add_style_class_name('bc-pill-low-battery');
         } else {
-            this._icon.remove_style_class_name('bc-panel-low-battery');
-            this._label.remove_style_class_name('bc-panel-low-battery');
+            this._icon.remove_style_class_name('bc-pill-low-battery');
+            this._title.remove_style_class_name('bc-pill-low-battery');
             if (data.conservation)
-                this._icon.add_style_class_name('bc-panel-icon-active');
+                this._icon.add_style_class_name('bc-pill-icon-active');
             else
-                this._icon.remove_style_class_name('bc-panel-icon-active');
+                this._icon.remove_style_class_name('bc-pill-icon-active');
         }
 
-        const topLabel = this._formatTopLabel(data);
-        this._label.set_text(topLabel);
-        this._label.visible = topLabel.length > 0;
+        this.title = formatPillTitle(data);
+
+        const headerIcon = data.conservation
+            ? new Gio.ThemedIcon({name: 'security-high-symbolic'})
+            : (this._origPowerToggle.gicon ?? new Gio.ThemedIcon({name: 'battery-good-symbolic'}));
+        const headerSubtitle = data.thresholdSupported
+            ? (data.conservation ? `养护已开启 · ${formatLimitLabel(data)}` : '养护已关闭 · 充至 100%')
+            : '实时功耗监控';
+        this.menu.setHeader(headerIcon, '电池养护与功耗', headerSubtitle);
+
+        if (this.menu._headerIcon) {
+            this.menu._headerIcon.remove_style_class_name('bc-header-icon-active');
+            this.menu._headerIcon.remove_style_class_name('bc-header-icon-low');
+            if (isLowBattery)
+                this.menu._headerIcon.add_style_class_name('bc-header-icon-low');
+            else if (data.conservation)
+                this.menu._headerIcon.add_style_class_name('bc-header-icon-active');
+        }
 
         const showSwitch = Boolean(data.thresholdSupported);
         this._switchItem.visible = showSwitch;
@@ -918,26 +937,114 @@ class BatteryConservationPanelButton extends PanelMenu.Button {
 export default class BatteryConservationExtension extends Extension {
     enable() {
         this._controller = new ConservationController();
+        this._headerPill = null;
+        this._origPowerToggle = null;
+        this._origPowerIndex = 0;
+        this._systemItem = null;
+        this._qsMenu = null;
+        this._qsMenuOpenId = 0;
+        this._pillMenuOpenId = 0;
+        this._attachTimerId = 0;
+        this._attachAttempts = 0;
 
-        this._qsIndicator = new BatteryConservationIndicator(this._controller);
-        Main.panel.statusArea.quickSettings.addExternalIndicator(this._qsIndicator);
+        this._tryAttachHeaderPill();
+        this._controller.refresh();
+    }
 
-        this._panelButton = new BatteryConservationPanelButton(this._controller);
-        Main.panel.addToStatusArea(this.uuid, this._panelButton, 1, 'left');
+    _tryAttachHeaderPill() {
+        const qs = Main.panel.statusArea.quickSettings;
+        const systemItem = qs?._system?._systemItem;
+        const origPowerToggle = systemItem?.powerToggle;
+        const box = systemItem?.child;
 
+        if (!qs?.menu || !systemItem || !origPowerToggle || !box) {
+            if (this._attachAttempts < ATTACH_MAX_RETRIES) {
+                this._attachAttempts++;
+                this._attachTimerId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, ATTACH_RETRY_MS, () => {
+                    this._attachTimerId = 0;
+                    this._tryAttachHeaderPill();
+                    return GLib.SOURCE_REMOVE;
+                });
+            }
+            return;
+        }
+
+        const origIndex = box.get_children().indexOf(origPowerToggle);
+        if (origIndex < 0)
+            return;
+
+        this._qsMenu = qs.menu;
+        this._systemItem = systemItem;
+        this._origPowerToggle = origPowerToggle;
+        this._origPowerIndex = origIndex;
+
+        this._headerPill = new BatteryCareHeaderButton(this._controller, origPowerToggle);
+
+        qs.menu._overlay.add_child(this._headerPill.menu.actor);
+        this._pillMenuOpenId = this._headerPill.menu.connect('open-state-changed', (menu, isOpen) => {
+            qs.menu._setDimmed(isOpen);
+            qs.menu._activeMenu = isOpen ? menu : null;
+            if (isOpen)
+                this._controller.refresh();
+        });
+
+        this._qsMenuOpenId = qs.menu.connect('open-state-changed', (_menu, isOpen) => {
+            this._controller.setFastPolling(isOpen);
+            if (isOpen)
+                this._controller.refresh();
+        });
+
+        // Keep origPowerToggle alive and visible=true (only detached from the header box)
+        // so GNOME's top-bar battery indicator and SystemItem spacers remain completely intact.
+        box.remove_child(origPowerToggle);
+        box.insert_child_at_index(this._headerPill, origIndex);
         this._controller.refresh();
     }
 
     disable() {
-        if (this._panelButton) {
-            this._panelButton.destroy();
-            this._panelButton = null;
+        if (this._attachTimerId) {
+            GLib.Source.remove(this._attachTimerId);
+            this._attachTimerId = 0;
         }
-        if (this._qsIndicator) {
-            this._qsIndicator.quickSettingsItems.forEach(item => item.destroy());
-            this._qsIndicator.destroy();
-            this._qsIndicator = null;
+
+        if (this._qsMenu && this._qsMenuOpenId) {
+            this._qsMenu.disconnect(this._qsMenuOpenId);
+            this._qsMenuOpenId = 0;
         }
+
+        if (this._headerPill) {
+            const pillMenu = this._headerPill.menu;
+            if (pillMenu) {
+                if (pillMenu.isOpen)
+                    pillMenu.close(PopupAnimation.NONE);
+                if (this._qsMenu && this._qsMenu._activeMenu === pillMenu) {
+                    this._qsMenu._activeMenu = null;
+                    this._qsMenu._setDimmed(false);
+                }
+                if (this._pillMenuOpenId) {
+                    pillMenu.disconnect(this._pillMenuOpenId);
+                    this._pillMenuOpenId = 0;
+                }
+                if (pillMenu.actor.get_parent())
+                    pillMenu.actor.get_parent().remove_child(pillMenu.actor);
+            }
+
+            const box = this._systemItem?.child;
+            if (box) {
+                if (this._headerPill.get_parent() === box)
+                    box.remove_child(this._headerPill);
+                if (this._origPowerToggle && !this._origPowerToggle.get_parent())
+                    box.insert_child_at_index(this._origPowerToggle, this._origPowerIndex);
+            }
+
+            this._headerPill.destroy();
+            this._headerPill = null;
+        }
+
+        this._origPowerToggle = null;
+        this._systemItem = null;
+        this._qsMenu = null;
+
         if (this._controller) {
             this._controller.destroy();
             this._controller = null;

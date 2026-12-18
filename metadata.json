@@ -1,12 +1,12 @@
 {
   "uuid": "battery-conservation@local",
   "name": "电池养护与功耗监控 (Battery Care)",
-  "description": "适用于 Ubuntu / GNOME 的通用笔记本电池限充养护开关（基于 UPower 充电阈值）、实时电池与功耗遥测，以及两级低电量紧急告警。",
+  "description": "无缝替换 GNOME 快捷设置左上角电池胶囊，集成全品牌 UPower 电池限充养护开关、实时功耗与电压遥测、以及两级低电量紧急告警。",
   "shell-version": [
     "48",
     "49",
     "50",
     "51"
   ],
-  "version": 2
+  "version": 3
 }
